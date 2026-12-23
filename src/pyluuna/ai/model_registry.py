@@ -1,3 +1,4 @@
+
 """Реестр локальных моделей Pyluuna."""
 
 from dataclasses import dataclass
@@ -14,7 +15,7 @@ class ModelFormat(StrEnum):
 
 @dataclass(slots=True)
 class ModelInfo:
-    """Сведения об обнаруженной модели."""
+    """Сведения об обнаруженной локальной модели."""
 
     id: str
     name: str
@@ -25,6 +26,18 @@ class ModelInfo:
     quantization: str | None = None
     parameter_size: str | None = None
     ollama_name: str | None = None
+
+    # Метаданные GGUF
+    gguf_version: int | None = None
+    tensor_count: int | None = None
+    architecture: str | None = None
+    context_length: int | None = None
+    block_count: int | None = None
+    embedding_length: int | None = None
+    attention_head_count: int | None = None
+    attention_head_count_kv: int | None = None
+    parameter_count: int | None = None
+    file_type: int | None = None
 
 
 class ModelRegistry:

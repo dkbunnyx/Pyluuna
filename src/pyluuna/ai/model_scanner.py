@@ -1,3 +1,4 @@
+
 """Поиск локальных моделей на компьютере."""
 
 import os
@@ -6,6 +7,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from pyluuna.ai.backends.ollama import OllamaBackend, OllamaError
+from pyluuna.ai.gguf_reader import GGUFReadError, read_gguf_metadata
 from pyluuna.ai.model_registry import ModelFormat, ModelInfo, ModelRegistry
 
 EXCLUDED_DIRECTORIES = {
@@ -20,6 +22,24 @@ EXCLUDED_DIRECTORIES = {
     "node_modules",
 }
 
+FILE_TYPE_QUANTIZATION = {
+    2: "Q4_0",
+    3: "Q4_1",
+    6: "Q5_0",
+    7: "Q5_1",
+    8: "Q8_0",
+    10: "Q2_K",
+    11: "Q3_K_S",
+    12: "Q3_K_M",
+    13: "Q3_K_L",
+    14: "Q4_K_S",
+    15: "Q4_K_M",
+    16: "Q5_K_S",
+    17: "Q5_K_M",
+    18: "Q6_K",
+    19: "Q8_K",
+}
+
 
 class ModelScanner:
     """Ищет поддерживаемые модели в выбранных пользователем каталогах."""
@@ -29,42 +49,65 @@ class ModelScanner:
         registry: ModelRegistry | None = None,
         ollama_backend: OllamaBackend | None = None,
     ) -> None:
-        self.registry = registry or ModelRegistry()
+        self.registry = (
+            registry if registry is not None else ModelRegistry()
+        )
         self.ollama_backend = ollama_backend or OllamaBackend()
 
     @staticmethod
     def _get_quantization(filename: str) -> str | None:
         """Извлекает обозначение квантования из имени файла."""
+
         match = re.search(
-            r"\b(Q[2-8](?:_[A-Z0-9]+)?|IQ[1-4]_[A-Z0-9]+)\b",
+            r"\b(?:Q[2-8](?:_[A-Z0-9]+)?|IQ[1-4](?:_[A-Z0-9]+)*)\b",
             filename.upper(),
         )
 
-        return match.group(1) if match else None
+        return match.group(0) if match else None
 
     @staticmethod
     def _create_file_model(path: Path) -> ModelInfo | None:
-        """Создаёт описание GGUF-файла."""
+        """Читает метаданные и создаёт описание GGUF-модели."""
+
         try:
             if not path.is_file() or path.suffix.lower() != ".gguf":
                 return None
 
             size = path.stat().st_size
 
-        except (PermissionError, OSError):
+            if size <= 0:
+                return None
+
+            metadata = read_gguf_metadata(path)
+
+        except (PermissionError, OSError, GGUFReadError):
             return None
 
-        if size <= 0:
-            return None
+        quantization = ModelScanner._get_quantization(path.name)
+
+        if quantization is None and metadata.file_type is not None:
+            quantization = FILE_TYPE_QUANTIZATION.get(
+                metadata.file_type
+            )
 
         return ModelInfo(
-            id=f"gguf:{path.resolve()}",
-            name=path.stem,
+            id=f"gguf:{metadata.path}",
+            name=metadata.name or path.stem,
             format=ModelFormat.GGUF,
             size_bytes=size,
-            path=path.resolve(),
+            path=metadata.path,
             source="local",
-            quantization=ModelScanner._get_quantization(path.name),
+            quantization=quantization,
+            gguf_version=metadata.version,
+            tensor_count=metadata.tensor_count,
+            architecture=metadata.architecture,
+            context_length=metadata.context_length,
+            block_count=metadata.block_count,
+            embedding_length=metadata.embedding_length,
+            attention_head_count=metadata.attention_head_count,
+            attention_head_count_kv=metadata.attention_head_count_kv,
+            parameter_count=metadata.parameter_count,
+            file_type=metadata.file_type,
         )
 
     def scan_directory(
@@ -72,7 +115,8 @@ class ModelScanner:
         root: Path,
         progress_callback: Callable[[Path], None] | None = None,
     ) -> list[ModelInfo]:
-        """Рекурсивно ищет GGUF-файлы в выбранном каталоге."""
+        """Рекурсивно ищет и проверяет GGUF-файлы."""
+
         root = Path(root).expanduser()
 
         if not root.exists() or not root.is_dir():
@@ -104,7 +148,9 @@ class ModelScanner:
                 if not filename.lower().endswith(".gguf"):
                     continue
 
-                model = self._create_file_model(current_path / filename)
+                model = self._create_file_model(
+                    current_path / filename
+                )
 
                 if model is not None:
                     found.append(model)
@@ -118,7 +164,9 @@ class ModelScanner:
         progress_callback: Callable[[Path], None] | None = None,
     ) -> list[ModelInfo]:
         """Ищет модели в выбранных каталогах и Ollama."""
+
         self.registry.clear()
+
         found = []
         scanned_roots = set()
 
